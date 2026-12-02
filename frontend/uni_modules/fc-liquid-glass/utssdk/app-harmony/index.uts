@@ -1,0 +1,83 @@
+import { FcGlassConfig } from "../interface.uts"
+import { BuilderNode } from "@kit.ArkUI"
+// 导入混编实现的声明式 UI 构建函数
+import { buildLiquidGlass } from "./builder.ets"
+
+// 定义 buildLiquidGlass 的参数类型
+interface LiquidGlassOptions {
+	width : number           // 玻璃宽度（vp）
+	height : number          // 玻璃高度（vp）
+	cornerRadius : number
+	blur : number
+	dispersion : number
+	tintColor : string
+	overlayColor : string    // 保留此字段用于后备降级，但 AppleUI 不使用
+}
+
+/**
+ * 鸿蒙液态玻璃原生视图封装。
+ * 基于 ohpm 三方库 com.hm.appleui.hw (AppleUI LiquidGlass)。
+ * XComponent + OpenGL ES 实时渲染，支持边缘折射、色散、背景模糊、玻璃扭曲。
+ *
+ * 平台差异说明：
+ * - 鸿蒙端使用真液态玻璃渲染（边缘折射 + 色散 + 背景模糊）
+ * - cornerRadius/blurRadius/dispersion 参数有效
+ * - ⚠️ tintColor/overlayColor 参数被忽略（AppleUI 库不支持着色层）
+ * - blurRadius 单位与 iOS/Android 存在差异，已做映射转换
+ */
+export class FcGlass {
+	private $element : UniNativeViewElement | null
+	private builder : BuilderNode<[LiquidGlassOptions]> | null = null
+	// 初始化 buildLiquidGlass 默认参数
+	private params : LiquidGlassOptions = {
+		width: 200,
+		height: 200,
+		cornerRadius: 24,
+		blur: 28,
+		dispersion: 0.5,
+		tintColor: '',
+		overlayColor: 'rgba(255, 255, 255, 0.42)'
+	}
+
+	constructor(element : UniNativeViewElement) {
+		this.$element = element
+		// 获取容器尺寸（px）并转换为 vp
+		this.updateSize()
+		// 绑定 wrapBuilder 函数
+		this.builder = element.bindHarmonyWrappedBuilder(wrapBuilder<[LiquidGlassOptions]>(buildLiquidGlass), this.params)
+		// 绑定当前实例为自定义的 controller，方便其他地方通过 element 获取使用
+		this.$element.bindHarmonyController(this)
+	}
+
+	/** 更新容器尺寸 */
+	private updateSize() {
+		const el = this.$element
+		if (el == null) return
+		// getBoundingClientRect 返回 px，鸿蒙 px 就是 vp（逻辑像素），直接使用
+		const rect = el.getBoundingClientRect()
+		this.params.width = rect.width
+		this.params.height = rect.height
+	}
+
+	/** 更新玻璃配置 */
+	updateConfig(config : FcGlassConfig) {
+		// 将 props 映射到 LiquidGlass 组件的属性
+		this.params.cornerRadius = config.cornerRadius
+		// AppleUI 的 blur 单位与其它平台不对齐，需要缩放
+		// 实测：/20 太弱，改为 /10 加强模糊效果
+		this.params.blur = config.blurRadius / 10.0
+		this.params.dispersion = config.dispersion
+		this.params.tintColor = config.tintColor
+		this.params.overlayColor = config.overlayColor
+		// 每次更新都重新获取尺寸（防止布局变化）
+		this.updateSize()
+		// 调用 builder update 函数来更新 UI
+		this.builder?.update(this.params)
+	}
+
+	/** 释放资源 */
+	destroy() {
+		this.$element = null
+		this.builder = null
+	}
+}

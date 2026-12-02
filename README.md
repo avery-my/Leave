@@ -138,6 +138,8 @@ See the [admin guide](admin/README.md) for environment configuration and additio
 2. Check the development API and avatar URLs in `frontend/utils/api.uts`. Running uses the development configuration; release packaging uses the production configuration.
 3. Connect and authorize an Android device, then run the app from HBuilderX.
 
+To verify the liquid glass navigation on Android 13 or later, use a custom HBuilderX debug base containing the `fc-liquid-glass` native dependency. Test both the student and in-app admin navigation while scrolling content behind the bar. The standard debug base shows a translucent fallback.
+
 For USB debugging, the development API defaults to `http://127.0.0.1:8080/api/v1`. With ADB available and the device authorized, forward the backend port:
 
 ```sh

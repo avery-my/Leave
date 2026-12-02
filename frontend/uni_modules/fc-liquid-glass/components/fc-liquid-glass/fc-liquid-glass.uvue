@@ -1,0 +1,648 @@
+<template>
+	<!-- #ifdef APP-IOS -->
+	<glass-effect-view class="fc-lg-root" :style="baseStyle" :glass-style="glassStyle"
+		:interactive="interactive" :tint-color="iosTint">
+		<view class="fc-lg-content" :style="contentStyle">
+			<slot></slot>
+		</view>
+	</glass-effect-view>
+	<!-- #endif -->
+
+	<!-- #ifdef APP-ANDROID -->
+	<view class="fc-lg-root fc-lg-android" :style="androidRootStyle" @touchstart="onTouchStart"
+		@touchend="onTouchEnd" @touchcancel="onTouchEnd">
+		<native-view class="fc-lg-native" @init="onNativeInit"></native-view>
+		<view class="fc-lg-rim" :style="rimStyle"></view>
+		<!-- 按压提亮：常驻层，靠 opacity 过渡淡入淡出，避免闪一下 -->
+		<view class="fc-lg-android-glow" :style="androidGlowStyle"></view>
+		<view class="fc-lg-content fc-lg-overlay" :style="contentStyle">
+			<slot></slot>
+		</view>
+	</view>
+	<!-- #endif -->
+
+	<!-- #ifdef WEB -->
+	<view class="fc-lg-root fc-lg-web" :style="webRootStyle" @touchstart="onWebPressStart"
+		@touchend="onWebPressEnd" @touchcancel="onWebPressEnd" @mousedown="onWebPressStart"
+		@mouseup="onWebPressEnd" @mouseleave="onWebPressEnd">
+		<!-- 毛玻璃底层：全浏览器生效 -->
+		<view class="fc-lg-web-glass" :style="webGlassStyle"></view>
+		<!-- 折射层：仅 Chromium 的 backdrop-filter:url() 生效，其它浏览器忽略降级 -->
+		<view class="fc-lg-web-refract" :style="webRefractStyle"></view>
+		<view class="fc-lg-web-sheen"></view>
+		<view class="fc-lg-web-rim" :style="webRimStyle"></view>
+		<!-- 近似 interactive 按压高光 -->
+		<view v-if="webGlow" class="fc-lg-web-glow"></view>
+		<view class="fc-lg-content fc-lg-overlay" :style="contentStyle">
+			<slot></slot>
+		</view>
+	</view>
+	<!-- #endif -->
+
+	<!-- #ifdef MP-WEIXIN -->
+	<view class="fc-lg-root fc-lg-web" :style="webRootStyle" @touchstart="onWebPressStart"
+		@touchend="onWebPressEnd" @touchcancel="onWebPressEnd">
+		<view class="fc-lg-mp-frost"></view>
+		<view class="fc-lg-web-glass" :style="mpGlassStyle"></view>
+		<view class="fc-lg-web-sheen"></view>
+		<view class="fc-lg-web-rim" :style="webRimStyle"></view>
+		<view v-if="webGlow" class="fc-lg-web-glow"></view>
+		<view class="fc-lg-content fc-lg-overlay" :style="contentStyle">
+			<slot></slot>
+		</view>
+	</view>
+	<!-- #endif -->
+
+	<!-- #ifdef APP-HARMONY -->
+	<view class="fc-lg-root" :style="harmonyRootStyle" @touchstart="onHarmonyTouchStart"
+		@touchend="onHarmonyTouchEnd" @touchcancel="onHarmonyTouchEnd">
+		<native-view class="fc-lg-native" @init="onHarmonyInit"></native-view>
+		<!-- 按压提亮：常驻层，靠 opacity 过渡淡入淡出 -->
+		<view class="fc-lg-harmony-glow" :style="harmonyGlowStyle"></view>
+		<view class="fc-lg-content fc-lg-overlay" :style="contentStyle">
+			<slot></slot>
+		</view>
+	</view>
+	<!-- #endif -->
+</template>
+
+<script setup lang="uts">
+	// #ifdef APP-ANDROID
+	import { FcGlass } from "@/uni_modules/fc-liquid-glass"
+	import { FcGlassConfig } from "@/uni_modules/fc-liquid-glass/utssdk/interface.uts"
+	// #endif
+
+	// #ifdef APP-HARMONY
+	import { FcGlass } from "@/uni_modules/fc-liquid-glass"
+	import { FcGlassConfig } from "@/uni_modules/fc-liquid-glass/utssdk/interface.uts"
+	// #endif
+
+	/**
+	 * fc-liquid-glass 液态玻璃组件
+	 * - iOS：系统 glass-effect-view（iOS26 液态玻璃，iOS26 以下降级为系统毛玻璃）
+	 * - Android：UTS 原生插件，Android 13+ 真液态玻璃 / 低版本降级毛玻璃
+	 * - Web：backdrop-filter 毛玻璃 + 高光/描边/色散边缘，模拟液态玻璃
+	 */
+	const props = defineProps({
+		// 圆角半径(px)
+		cornerRadius : { type: Number, default: 24 },
+		// 背景模糊强度(px)，作用于 Android 与 Web；iOS 由系统材质决定
+		blur : { type: Number, default: 28 },
+		// iOS 玻璃样式：regular / clear
+		glassStyle : { type: String, default: 'regular' },
+		// iOS26+ 是否启用液态玻璃交互行为
+		interactive : { type: Boolean, default: false },
+		// 着色：iOS 作为 tint-color；Android 液态玻璃着色 / Web 玻璃叠加色
+		tintColor : { type: String, default: '' },
+		// Android(毛玻璃降级)/Web 玻璃叠加填充色，留空使用默认浅色
+		overlayColor : { type: String, default: '' },
+		// 色散强度 0~1，仅 Android 13+ 液态玻璃生效
+		dispersion : { type: Number, default: 0.5 },
+		// 内边距(px)
+		padding : { type: Number, default: 20 }
+	})
+
+	// iOS tint-color：空值时用 transparent
+	const iosTint = computed<string>(() : string => {
+		return props.tintColor.length > 0 ? props.tintColor : 'transparent'
+	})
+
+	// Android / Web 叠加色：优先 overlayColor，其次 tintColor，最后默认浅色
+	const resolvedOverlay = computed<string>(() : string => {
+		if (props.overlayColor.length > 0) return props.overlayColor
+		if (props.tintColor.length > 0) return props.tintColor
+		return 'rgba(255, 255, 255, 0.42)'
+	})
+
+	// 根节点通用样式
+	const baseStyle = computed<string>(() : string => {
+		return 'border-radius: ' + props.cornerRadius.toString() + 'px; overflow: hidden;'
+	})
+
+	// Web 近似 interactive 状态：按压缩放 / 高光 / 折射脉冲
+	const webPressed = ref(false)
+	const webGlow = ref(false)
+	const webBoost = ref(0.0)
+
+	// Web 有效色散：按下时叠加脉冲，驱动折射档位与边缘色散增强
+	const webDispersion = computed<number>(() : number => {
+		let d = props.dispersion + webBoost.value * 0.3
+		if (d > 1.0) d = 1.0
+		return d
+	})
+
+	// Web 根节点样式：interactive 开启且按下时轻微缩放，配合 transition 形成弹性反馈
+	const webRootStyle = computed<string>(() : string => {
+		let s = baseStyle.value
+		if (props.interactive && webPressed.value) {
+			s += 'transform: scale(0.955);'
+		} else {
+			s += 'transform: scale(1.0);'
+		}
+		return s
+	})
+
+	function onWebPressStart() {
+		if (!props.interactive) return
+		webPressed.value = true
+		webGlow.value = true
+		webBoost.value = 1.0
+	}
+
+	function onWebPressEnd() {
+		if (!props.interactive) return
+		webPressed.value = false
+		webGlow.value = false
+		webBoost.value = 0.0
+	}
+
+	// Web 玻璃底层：毛玻璃 + 提亮饱和 + 叠加着色；按下时提升饱和度
+	const webGlassStyle = computed<string>(() : string => {
+		const b = props.blur.toString()
+		const sat = (180.0 + webBoost.value * 60.0).toString()
+		let s = ''
+		s += 'background-color: ' + resolvedOverlay.value + ';'
+		s += 'backdrop-filter: blur(' + b + 'px) saturate(' + sat + '%);'
+		s += '-webkit-backdrop-filter: blur(' + b + 'px) saturate(' + sat + '%);'
+		return s
+	})
+
+	// 微信小程序毛玻璃层：不支持 SVG 折射，降级为高斯模糊 + 着色；按下时提升饱和度
+	const mpGlassStyle = computed<string>(() : string => {
+		const b = props.blur.toString()
+		const sat = (160.0 + webBoost.value * 60.0).toString()
+		let s = ''
+		s += 'background-color: ' + resolvedOverlay.value + ';'
+		s += 'backdrop-filter: blur(' + b + 'px) saturate(' + sat + '%);'
+		s += '-webkit-backdrop-filter: blur(' + b + 'px) saturate(' + sat + '%);'
+		return s
+	})
+
+	// Web 描边层：圆角 + 高光内阴影 + 按色散强度叠加青/品红边缘（模拟色散）
+	const webRimStyle = computed<string>(() : string => {
+		const d = webDispersion.value
+		const radius = props.cornerRadius.toString()
+		// 色散偏移与颜色透明度随 dispersion 增大
+		const off = (2.0 + d * 6.0).toString()
+		const spread = (4.0 + d * 8.0).toString()
+		const chroma = (d * 0.55).toString()
+		let s = ''
+		s += 'border-radius: ' + radius + 'px;'
+		s += 'box-shadow: '
+		s += 'inset 0 1px 1px rgba(255,255,255,0.65), '
+		s += 'inset 0 -1px 1px rgba(255,255,255,0.18), '
+		s += 'inset ' + off + 'px ' + off + 'px ' + spread + 'px rgba(0,229,255,' + chroma + '), '
+		s += 'inset -' + off + 'px -' + off + 'px ' + spread + 'px rgba(255,45,120,' + chroma + ');'
+		return s
+	})
+
+	// Web 折射层：根据色散强度选择注入的 SVG 滤镜，仅 Chromium 生效
+	const webRefractStyle = computed<string>(() : string => {
+		const d = webDispersion.value
+		let level = '0'
+		if (d >= 0.6) {
+			level = '2'
+		} else if (d >= 0.2) {
+			level = '1'
+		}
+		const url = 'url(#fc-lg-refract-' + level + ')'
+		let s = ''
+		s += 'backdrop-filter: ' + url + ';'
+		s += '-webkit-backdrop-filter: ' + url + ';'
+		return s
+	})
+
+	// 内容层样式
+	const contentStyle = computed<string>(() : string => {
+		return 'padding: ' + props.padding.toString() + 'px;'
+	})
+
+	// 描边跟随圆角，避免 CSS 写死半径后在圆角处断开
+	const rimStyle = computed<string>(() : string => {
+		return 'border-radius: ' + props.cornerRadius.toString() + 'px;'
+	})
+
+	// #ifdef APP-ANDROID
+	let glass : FcGlass | null = null
+	// 按压状态：驱动缩放弹性
+	const pressed = ref(false)
+	// 折射脉冲强度 0~1，按下时叠加到色散上模拟“液体挤压”
+	const pressBoost = ref(0.0)
+
+	// Android 根节点样式：interactive 开启且按下时轻微缩放，配合 CSS transition 形成弹性反馈
+	const androidRootStyle = computed<string>(() : string => {
+		let s = baseStyle.value
+		if (props.interactive && pressed.value) {
+			s += 'transform: scale(0.955);'
+		} else {
+			s += 'transform: scale(1.0);'
+		}
+		return s
+	})
+
+	// Android 按压提亮：按下时淡入轻微的白，松手淡出
+	const androidGlowStyle = computed<string>(() : string => {
+		if (props.interactive && pressed.value) {
+			return 'opacity: 0.15;'
+		}
+		return 'opacity: 0;'
+	})
+
+	function applyConfig() {
+		// 按下时把色散临时提升，制造液体被挤压的折射脉冲
+		let d = props.dispersion + pressBoost.value * 0.35
+		if (d > 1.0) d = 1.0
+		const config : FcGlassConfig = {
+			blurRadius: props.blur,
+			overlayColor: resolvedOverlay.value,
+			cornerRadius: props.cornerRadius,
+			dispersion: d,
+			tintColor: props.tintColor
+		}
+		glass?.updateConfig(config)
+	}
+
+	// 近似 interactive：按下 -> 缩放 + 折射脉冲；松手 -> 回弹复位
+	function onTouchStart() {
+		if (!props.interactive) return
+		pressed.value = true
+		pressBoost.value = 1.0
+		applyConfig()
+	}
+
+	function onTouchEnd() {
+		if (!props.interactive) return
+		pressed.value = false
+		pressBoost.value = 0.0
+		applyConfig()
+	}
+
+	function onNativeInit(e : UniNativeViewInitEvent) {
+		glass = new FcGlass(e.detail.element)
+		applyConfig()
+	}
+
+	watch((): number[] => {
+		return [props.cornerRadius, props.blur, props.dispersion, props.padding]
+	}, () => {
+		applyConfig()
+	})
+
+	onUnmounted(() => {
+		glass?.destroy()
+		glass = null
+	})
+	// #endif
+
+	// #ifdef APP-HARMONY
+	let glass : FcGlass | null = null
+	const harmonyPressed = ref(false)
+
+	// 鸿蒙根节点样式：interactive 开启且按下时轻微缩放，配合 CSS transition 形成弹性反馈
+	const harmonyRootStyle = computed<string>(() : string => {
+		let s = baseStyle.value
+		if (props.interactive && harmonyPressed.value) {
+			s += 'transform: scale(0.955);'
+		} else {
+			s += 'transform: scale(1.0);'
+		}
+		return s
+	})
+
+	// 高光层样式：按下时淡入轻微的白，松手淡出
+	const harmonyGlowStyle = computed<string>(() : string => {
+		if (props.interactive && harmonyPressed.value) {
+			return 'opacity: 0.15;'
+		}
+		return 'opacity: 0;'
+	})
+
+	function applyHarmonyConfig() {
+		const config : FcGlassConfig = {
+			blurRadius: props.blur,
+			overlayColor: resolvedOverlay.value,
+			cornerRadius: props.cornerRadius,
+			dispersion: props.dispersion,
+			tintColor: props.tintColor
+		}
+		glass?.updateConfig(config)
+	}
+
+	// 近似 interactive：按下 -> 缩放 + 高光；松手 -> 回弹复位
+	function onHarmonyTouchStart() {
+		if (!props.interactive) return
+		harmonyPressed.value = true
+	}
+
+	function onHarmonyTouchEnd() {
+		if (!props.interactive) return
+		harmonyPressed.value = false
+	}
+
+	function onHarmonyInit(e : UniNativeViewInitEvent) {
+		glass = new FcGlass(e.detail.element)
+		applyHarmonyConfig()
+	}
+
+	watch((): number[] => {
+		return [props.cornerRadius, props.blur, props.dispersion, props.padding]
+	}, () => {
+		applyHarmonyConfig()
+	})
+
+	watch(() => props.tintColor, () => {
+		applyHarmonyConfig()
+	})
+
+	watch(() => props.overlayColor, () => {
+		applyHarmonyConfig()
+	})
+
+	onUnmounted(() => {
+		glass?.destroy()
+		glass = null
+	})
+	// #endif
+
+	// #ifdef WEB
+	// 折射滤镜 SVG 定义，运行时注入 document.body 一次，插件自包含，无需改动 index.html
+	const FC_LG_SVG_ID = 'fc-lg-svg-defs'
+
+	function buildRefractSvg() : string {
+		let svg = '<svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" style="position:absolute;width:0;height:0;overflow:hidden;pointer-events:none;" aria-hidden="true"><defs>'
+		// level 0：仅折射
+		svg += '<filter id="fc-lg-refract-0" x="-20%" y="-20%" width="140%" height="140%" color-interpolation-filters="sRGB">'
+		svg += '<feTurbulence type="fractalNoise" baseFrequency="0.008 0.008" numOctaves="2" seed="7" result="t"/>'
+		svg += '<feGaussianBlur in="t" stdDeviation="2" result="tb"/>'
+		svg += '<feDisplacementMap in="SourceGraphic" in2="tb" scale="14" xChannelSelector="R" yChannelSelector="G"/>'
+		svg += '</filter>'
+		// level 1：折射 + 中等色散
+		svg += '<filter id="fc-lg-refract-1" x="-20%" y="-20%" width="140%" height="140%" color-interpolation-filters="sRGB">'
+		svg += '<feTurbulence type="fractalNoise" baseFrequency="0.01 0.01" numOctaves="2" seed="4" result="t"/>'
+		svg += '<feGaussianBlur in="t" stdDeviation="1.6" result="tb"/>'
+		svg += '<feDisplacementMap in="SourceGraphic" in2="tb" scale="24" xChannelSelector="R" yChannelSelector="G" result="dR"/>'
+		svg += '<feColorMatrix in="dR" type="matrix" values="1 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 1 0" result="R"/>'
+		svg += '<feDisplacementMap in="SourceGraphic" in2="tb" scale="19" xChannelSelector="R" yChannelSelector="G" result="dG"/>'
+		svg += '<feColorMatrix in="dG" type="matrix" values="0 0 0 0 0  0 1 0 0 0  0 0 0 0 0  0 0 0 1 0" result="G"/>'
+		svg += '<feDisplacementMap in="SourceGraphic" in2="tb" scale="14" xChannelSelector="R" yChannelSelector="G" result="dB"/>'
+		svg += '<feColorMatrix in="dB" type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 1 0 0  0 0 0 1 0" result="B"/>'
+		svg += '<feBlend in="R" in2="G" mode="screen" result="RG"/>'
+		svg += '<feBlend in="RG" in2="B" mode="screen"/>'
+		svg += '</filter>'
+		// level 2：折射 + 强色散
+		svg += '<filter id="fc-lg-refract-2" x="-25%" y="-25%" width="150%" height="150%" color-interpolation-filters="sRGB">'
+		svg += '<feTurbulence type="fractalNoise" baseFrequency="0.012 0.012" numOctaves="2" seed="9" result="t"/>'
+		svg += '<feGaussianBlur in="t" stdDeviation="1.4" result="tb"/>'
+		svg += '<feDisplacementMap in="SourceGraphic" in2="tb" scale="36" xChannelSelector="R" yChannelSelector="G" result="dR"/>'
+		svg += '<feColorMatrix in="dR" type="matrix" values="1 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 1 0" result="R"/>'
+		svg += '<feDisplacementMap in="SourceGraphic" in2="tb" scale="27" xChannelSelector="R" yChannelSelector="G" result="dG"/>'
+		svg += '<feColorMatrix in="dG" type="matrix" values="0 0 0 0 0  0 1 0 0 0  0 0 0 0 0  0 0 0 1 0" result="G"/>'
+		svg += '<feDisplacementMap in="SourceGraphic" in2="tb" scale="18" xChannelSelector="R" yChannelSelector="G" result="dB"/>'
+		svg += '<feColorMatrix in="dB" type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 1 0 0  0 0 0 1 0" result="B"/>'
+		svg += '<feBlend in="R" in2="G" mode="screen" result="RG"/>'
+		svg += '<feBlend in="RG" in2="B" mode="screen"/>'
+		svg += '</filter>'
+		svg += '</defs></svg>'
+		return svg
+	}
+
+	function ensureRefractSvg() {
+		if (document.getElementById(FC_LG_SVG_ID) != null) {
+			return
+		}
+		const wrap = document.createElement('div')
+		wrap.id = FC_LG_SVG_ID
+		wrap.setAttribute('style', 'position:absolute;width:0;height:0;overflow:hidden;pointer-events:none;')
+		wrap.innerHTML = buildRefractSvg()
+		document.body.appendChild(wrap)
+	}
+
+	onMounted(() => {
+		ensureRefractSvg()
+	})
+	// #endif
+</script>
+
+<style>
+	.fc-lg-root {
+		display: flex;
+		flex-direction: column;
+		position: relative;
+	}
+
+	.fc-lg-native {
+		position: absolute;
+		left: 0;
+		top: 0;
+		right: 0;
+		bottom: 0;
+	}
+
+	.fc-lg-rim {
+		position: absolute;
+		left: 0;
+		top: 0;
+		right: 0;
+		bottom: 0;
+		border-width: 1px;
+		border-style: solid;
+	}
+
+	/* 亮色模式：白色半透明描边 */
+	@media (prefers-color-scheme: light) {
+		.fc-lg-rim {
+			border-color: rgba(255, 255, 255, 0.72);
+		}
+	}
+
+	/* 暗黑模式：深色半透明描边 */
+	@media (prefers-color-scheme: dark) {
+		.fc-lg-rim {
+			border-color: rgba(0, 0, 0, 0.5);
+		}
+	}
+
+	/* #ifdef APP-ANDROID */
+	.fc-lg-android {
+		transition-property: transform;
+		transition-duration: 0.18s;
+		transition-timing-function: ease-out;
+	}
+
+	.fc-lg-android-glow {
+		position: absolute;
+		left: 0;
+		top: 0;
+		right: 0;
+		bottom: 0;
+		transition-property: opacity;
+		transition-duration: 0.22s;
+		transition-timing-function: ease-out;
+	}
+
+	/* Android 亮色模式高光 */
+	@media (prefers-color-scheme: light) {
+		.fc-lg-android-glow {
+			background-color: #ffffff;
+		}
+	}
+
+	/* Android 暗黑模式高光 */
+	@media (prefers-color-scheme: dark) {
+		.fc-lg-android-glow {
+			background-color: rgba(255, 255, 255, 0.3);
+		}
+	}
+	/* #endif */
+
+	/* #ifdef APP-HARMONY */
+	.fc-lg-harmony-glow {
+		position: absolute;
+		left: 0;
+		top: 0;
+		right: 0;
+		bottom: 0;
+		transition-property: opacity;
+		transition-duration: 0.22s;
+		transition-timing-function: ease-out;
+	}
+
+	/* 鸿蒙亮色模式高光 */
+	@media (prefers-color-scheme: light) {
+		.fc-lg-harmony-glow {
+			background-color: #ffffff;
+		}
+	}
+
+	/* 鸿蒙暗黑模式高光 */
+	@media (prefers-color-scheme: dark) {
+		.fc-lg-harmony-glow {
+			background-color: rgba(255, 255, 255, 0.3);
+		}
+	}
+	/* #endif */
+
+	.fc-lg-overlay {
+		position: relative;
+	}
+
+	/* #ifndef APP */
+	.fc-lg-web {
+		transition-property: transform;
+		transition-duration: 0.18s;
+		transition-timing-function: ease-out;
+	}
+
+	.fc-lg-web-glass {
+		position: absolute;
+		left: 0;
+		top: 0;
+		right: 0;
+		bottom: 0;
+	}
+
+	/* 小程序兜底磨砂底：backdrop-filter 不生效时仍保留半透明玻璃质感 */
+	.fc-lg-mp-frost {
+		position: absolute;
+		left: 0;
+		top: 0;
+		right: 0;
+		bottom: 0;
+	}
+
+	/* Web/小程序 亮色模式磨砂底 */
+	@media (prefers-color-scheme: light) {
+		.fc-lg-mp-frost {
+			background-color: rgba(255, 255, 255, 0.14);
+		}
+	}
+
+	/* Web/小程序 暗黑模式磨砂底 */
+	@media (prefers-color-scheme: dark) {
+		.fc-lg-mp-frost {
+			background-color: rgba(0, 0, 0, 0.2);
+		}
+	}
+
+	.fc-lg-web-refract {
+		position: absolute;
+		left: 0;
+		top: 0;
+		right: 0;
+		bottom: 0;
+	}
+
+	.fc-lg-web-glow {
+		position: absolute;
+		left: 0;
+		top: 0;
+		right: 0;
+		bottom: 0;
+	}
+
+	/* Web 亮色模式中心高光 */
+	@media (prefers-color-scheme: light) {
+		.fc-lg-web-glow {
+			background-image: radial-gradient(circle at center, rgba(255, 255, 255, 0.55) 0%, rgba(255, 255, 255, 0.16) 42%, rgba(255, 255, 255, 0) 72%);
+		}
+	}
+
+	/* Web 暗黑模式中心高光 */
+	@media (prefers-color-scheme: dark) {
+		.fc-lg-web-glow {
+			background-image: radial-gradient(circle at center, rgba(255, 255, 255, 0.25) 0%, rgba(255, 255, 255, 0.08) 42%, rgba(255, 255, 255, 0) 72%);
+		}
+	}
+
+	.fc-lg-web-sheen {
+		position: absolute;
+		left: 0;
+		top: 0;
+		right: 0;
+		bottom: 0;
+	}
+
+	/* Web 亮色模式顶部光泽 */
+	@media (prefers-color-scheme: light) {
+		.fc-lg-web-sheen {
+			background-image: linear-gradient(135deg, rgba(255, 255, 255, 0.38) 0%, rgba(255, 255, 255, 0.08) 32%, rgba(255, 255, 255, 0) 60%);
+		}
+	}
+
+	/* Web 暗黑模式顶部光泽 */
+	@media (prefers-color-scheme: dark) {
+		.fc-lg-web-sheen {
+			background-image: linear-gradient(135deg, rgba(255, 255, 255, 0.2) 0%, rgba(255, 255, 255, 0.04) 32%, rgba(255, 255, 255, 0) 60%);
+		}
+	}
+
+	.fc-lg-web-rim {
+		position: absolute;
+		left: 0;
+		top: 0;
+		right: 0;
+		bottom: 0;
+		border-width: 1px;
+		border-style: solid;
+	}
+
+	/* Web 亮色模式描边 */
+	@media (prefers-color-scheme: light) {
+		.fc-lg-web-rim {
+			border-color: rgba(255, 255, 255, 0.5);
+		}
+	}
+
+	/* Web 暗黑模式描边 */
+	@media (prefers-color-scheme: dark) {
+		.fc-lg-web-rim {
+			border-color: rgba(255, 255, 255, 0.2);
+		}
+	}
+	/* #endif */
+
+	.fc-lg-content {
+		display: flex;
+		flex-direction: column;
+	}
+</style>

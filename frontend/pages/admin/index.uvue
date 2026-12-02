@@ -5,7 +5,7 @@
 			><text :class="themeClass('page-title')">{{ title }}</text
 			><text class="exit" @click="exitAdmin">返回我的</text></view
 		>
-		<view id="admin-panels" class="panels">
+		<view id="admin-panels" :class="themeClass('panels')">
 			<view v-show="tab == 'overview'" class="panel"
 				><AdminOverviewContent
 					:height="panelHeight"
@@ -33,6 +33,7 @@
 		<BottomNavigation
 			ref="navigation"
 			mode="admin"
+			backdrop-id="admin-panels"
 			:active="tab"
 			@navigate="switchTab"
 		/>
@@ -169,12 +170,17 @@ onBackPress((_options: OnBackPressOptions): boolean => {
 	min-height: 0;
 	flex: 1;
 	position: relative;
+	margin: 0 -20px;
+	background-color: $ios-page;
+}
+.dark-panels {
+	background-color: $ios-dark-page;
 }
 .panel {
 	position: absolute;
 	top: 0;
-	left: 0;
-	right: 0;
+	left: 20px;
+	right: 20px;
 	bottom: 0;
 }
 </style>

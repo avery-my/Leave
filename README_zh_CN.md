@@ -138,6 +138,8 @@ pnpm dev
 2. 检查 `frontend/utils/api.uts` 中的开发接口和头像地址。运行使用 development 配置，发行打包使用 production 配置。
 3. 连接并授权 Android 设备，通过 HBuilderX 运行客户端。
 
+在 Android 13 及以上验证液态玻璃底栏时，使用包含 `fc-liquid-glass` 原生依赖的 HBuilderX 自定义调试基座。分别在学生端和 App 管理端滚动底栏后方的内容，检查玻璃效果。标准基座显示半透明样式。
+
 USB 调试时，开发接口默认使用 `http://127.0.0.1:8080/api/v1`。ADB 可用且设备已授权后，配置后端端口反向转发：
 
 ```sh

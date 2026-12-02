@@ -1,37 +1,40 @@
 <template>
 	<PageTransition enter-direction="peer">
 		<view :class="themeClass('tab-shell')">
-			<view
-				v-show="activeTab == 'home'"
-				:class="themeClass('tab-panel')"
-			>
-				<HomeTabContent
-					ref="homeContent"
-					@records="showRecords"
-				/>
-			</view>
-			<view
-				v-if="recordsVisited"
-				v-show="activeTab == 'records'"
-				:class="themeClass('tab-panel')"
-			>
-				<RecordsTabContent
-					ref="recordsContent"
-					:active="pageVisible && activeTab == 'records'"
-				/>
-			</view>
-			<view
-				v-if="profileVisited"
-				v-show="activeTab == 'profile'"
-				:class="themeClass('tab-panel')"
-			>
-				<ProfileTabContent
-					ref="profileContent"
-					:active="pageVisible && activeTab == 'profile'"
-				/>
+			<view id="student-nav-backdrop" :class="themeClass('tab-backdrop')">
+				<view
+					v-show="activeTab == 'home'"
+					:class="themeClass('tab-panel')"
+				>
+					<HomeTabContent
+						ref="homeContent"
+						@records="showRecords"
+					/>
+				</view>
+				<view
+					v-if="recordsVisited"
+					v-show="activeTab == 'records'"
+					:class="themeClass('tab-panel')"
+				>
+					<RecordsTabContent
+						ref="recordsContent"
+						:active="pageVisible && activeTab == 'records'"
+					/>
+				</view>
+				<view
+					v-if="profileVisited"
+					v-show="activeTab == 'profile'"
+					:class="themeClass('tab-panel')"
+				>
+					<ProfileTabContent
+						ref="profileContent"
+						:active="pageVisible && activeTab == 'profile'"
+					/>
+				</view>
 			</view>
 			<BottomNavigation
 				ref="bottomNavigation"
+				backdrop-id="student-nav-backdrop"
 				:active="activeTab"
 				@navigate="handleTabNavigation"
 				@create="createLeave"
@@ -126,6 +129,10 @@ function themeClass(classes: string): string {
 	overflow: hidden;
 	background-color: #f2f2f7;
 }
+.tab-backdrop {
+	background-color: #f2f2f7;
+}
+.tab-backdrop,
 .tab-panel {
 	position: absolute;
 	top: 0;
@@ -135,7 +142,8 @@ function themeClass(classes: string): string {
 }
 
 // Dark appearance. Geometry stays shared with the light appearance.
-.dark-tab-shell {
+.dark-tab-shell,
+.dark-tab-backdrop {
 	background-color: $ios-dark-page;
 }
 </style>

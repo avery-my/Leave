@@ -1,0 +1,6 @@
+{
+	"minSdkVersion": 24,
+	"dependencies": [
+		"com.qmdeve.liquidglass:core:1.0.3"
+	]
+}

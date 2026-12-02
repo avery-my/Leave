@@ -1,0 +1,15 @@
+/**
+ * fc-liquid-glass 玻璃配置（前端 -> 原生）
+ */
+export type FcGlassConfig = {
+	/** 背景高斯模糊半径(px)。液态玻璃模式下作为玻璃自身模糊 */
+	blurRadius : number
+	/** 叠加色，支持 #RRGGBB / #AARRGGBB / rgba()。用于毛玻璃降级与 Web */
+	overlayColor : string
+	/** 圆角半径(px) */
+	cornerRadius : number
+	/** 色散强度 0~1，仅液态玻璃(Android 13+)生效 */
+	dispersion : number
+	/** 玻璃着色，支持 #RRGGBB / #AARRGGBB / rgba()，空串表示不着色 */
+	tintColor : string
+}

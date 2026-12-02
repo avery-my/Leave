@@ -1,0 +1,131 @@
+import { FcGlassConfig } from "../interface.uts"
+// Kotlin 混编：Android 13 以下降级毛玻璃视图
+import { FcGlassBlurView } from "uts.sdk.modules.fcLiquidGlass"
+// Kotlin 混编：Android 13+ 真·液态玻璃视图包装（内部引用 Gradle 依赖 com.qmdeve.liquidglass:core）
+import { FcLiquidGlassView } from "uts.sdk.modules.fcLiquidGlass"
+import { Build } from "android.os"
+import ViewGroup from "android.view.ViewGroup"
+
+type TintRGBA = {
+	r : number
+	g : number
+	b : number
+	a : number
+}
+
+/**
+ * Android 液态玻璃原生视图封装。
+ * - Android 13+ (API 33)：AndroidLiquidGlassView 库，AGSL RuntimeShader 真实折射 + 色散。
+ * - Android 13 以下：降级 Kotlin 自绘毛玻璃 FcGlassBlurView。
+ */
+export class FcGlass {
+	private $element : UniNativeViewElement | null
+	private liquidView : FcLiquidGlassView | null = null
+	private blurView : FcGlassBlurView | null = null
+
+	constructor(element : UniNativeViewElement, backdrop : ViewGroup | null = null) {
+		this.$element = element
+		this.bindView(backdrop)
+	}
+
+	private bindView(backdrop : ViewGroup | null) {
+		const element = this.$element
+		if (element == null) {
+			return
+		}
+		const activity = element.getAndroidActivity()
+		if (activity == null) {
+			return
+		}
+		if (Build.VERSION.SDK_INT >= 33) {
+			const wrapper = new FcLiquidGlassView(activity)
+			const nativeView = wrapper.getView()
+			if (nativeView != null) {
+				this.liquidView = wrapper
+				element.bindAndroidView(nativeView)
+				wrapper.bindBackground(backdrop)
+			}
+		} else {
+			const view = new FcGlassBlurView(activity)
+			this.blurView = view
+			element.bindAndroidView(view)
+		}
+	}
+
+	isAvailable() : boolean {
+		return this.liquidView != null || this.blurView != null
+	}
+
+	/** 更新玻璃配置 */
+	updateConfig(config : FcGlassConfig) {
+		const liquid = this.liquidView
+		const blur = this.blurView
+		if (liquid != null) {
+			const tint = this.parseColor(config.tintColor)
+			liquid.updateConfig(config.cornerRadius, config.blurRadius, config.dispersion, tint.r, tint.g, tint.b, tint.a)
+		} else if (blur != null) {
+			blur.updateConfig(config.blurRadius, config.overlayColor, config.cornerRadius)
+		}
+	}
+
+	/** 解析颜色字符串为 0~1 的 RGBA，失败或空串返回全 0（不着色） */
+	private parseColor(color : string) : TintRGBA {
+		const empty : TintRGBA = { r: 0, g: 0, b: 0, a: 0 }
+		const c = color.trim()
+		if (c.length == 0) {
+			return empty
+		}
+		if (c.startsWith("#")) {
+			let hex = c.substring(1)
+			if (hex.length == 3) {
+				const c0 = hex.charAt(0)
+				const c1 = hex.charAt(1)
+				const c2 = hex.charAt(2)
+				hex = c0 + c0 + c1 + c1 + c2 + c2
+			}
+			if (hex.length == 6) {
+				const r = parseInt(hex.substring(0, 2), 16)
+				const g = parseInt(hex.substring(2, 4), 16)
+				const b = parseInt(hex.substring(4, 6), 16)
+				return { r: r / 255.0, g: g / 255.0, b: b / 255.0, a: 1.0 } as TintRGBA
+			}
+			if (hex.length == 8) {
+				const a = parseInt(hex.substring(0, 2), 16)
+				const r = parseInt(hex.substring(2, 4), 16)
+				const g = parseInt(hex.substring(4, 6), 16)
+				const b = parseInt(hex.substring(6, 8), 16)
+				return { r: r / 255.0, g: g / 255.0, b: b / 255.0, a: a / 255.0 } as TintRGBA
+			}
+			return empty
+		}
+		if (c.startsWith("rgb")) {
+			const start = c.indexOf("(")
+			const end = c.indexOf(")")
+			if (start >= 0 && end > start) {
+				const inner = c.substring(start + 1, end)
+				const parts = inner.split(",")
+				if (parts.length >= 3) {
+					const r = parseFloat(parts[0].trim())
+					const g = parseFloat(parts[1].trim())
+					const b = parseFloat(parts[2].trim())
+					let a = 1.0
+					if (parts.length >= 4) {
+						a = parseFloat(parts[3].trim())
+					}
+					return { r: r / 255.0, g: g / 255.0, b: b / 255.0, a: a } as TintRGBA
+				}
+			}
+			return empty
+		}
+		return empty
+	}
+
+	/** 释放资源，断开对已销毁页面的引用 */
+	destroy() {
+		this.liquidView?.release()
+		this.liquidView = null
+		this.blurView?.release()
+		this.blurView = null
+		this.$element = null
+	}
+}

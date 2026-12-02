@@ -11,6 +11,13 @@
 			@touchend="handleTouchEnd"
 			@touchcancel="handleTouchCancel"
 		>
+			<!-- #ifdef APP-ANDROID -->
+			<native-view
+				v-if="!reduceTransparency"
+				class="nav-glass-backdrop"
+				@init="initGlass"
+			/>
+			<!-- #endif -->
 			<view
 				:class="themeClass('nav-glass-sheen')"
 				:style="sheenStyle"
@@ -48,8 +55,13 @@
 	</view>
 </template>
 <script setup lang="uts">
-import { themeClass as resolveThemeClass, themeImage as resolveThemeImage } from '@/utils/app-theme.uts'
+import { themeClass as resolveThemeClass, themeImage as resolveThemeImage, themeState } from '@/utils/app-theme.uts'
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+// #ifdef APP-ANDROID
+import ViewGroup from 'android.view.ViewGroup'
+import { FcGlass } from '@/uni_modules/fc-liquid-glass'
+import { FcGlassConfig } from '@/uni_modules/fc-liquid-glass/utssdk/interface.uts'
+// #endif
 import {
 	configureNavigationAccessibility,
 	navigationSelectionFeedback,
@@ -58,7 +70,10 @@ import {
 	systemReducesMotion
 } from '@/utils/navigation-preferences.uts'
 
-const props = withDefaults(defineProps<{ active: string, mode?: string }>(), { mode: 'student' })
+const props = withDefaults(defineProps<{ active: string, mode?: string, backdropId?: string }>(), {
+	mode: 'student',
+	backdropId: ''
+})
 type NavigationItem = { key: string, label: string, id: string, icon: string, selectedIcon: string, url: string }
 const items = computed((): NavigationItem[] => {
  const keys = props.mode == 'admin' ? ['overview', 'students', 'records', 'more'] : ['home', 'records', 'profile']
@@ -96,15 +111,50 @@ const reduceMotion = ref(false)
 const reduceTransparency = ref(false)
 const highContrast = ref(false)
 const haptics = ref(true)
+const glassAvailable = ref(false)
 let tracking = false
 let gestureCancelled = false
 let moved = false
-let locked = false
 let startX = 0
 let startY = 0
 let startSelectionX = 0
 let suppressClickUntil = 0
 let settleTimer = 0
+let settleTarget = -1
+const releaseScale = ref(0)
+
+// #ifdef APP-ANDROID
+let glass: FcGlass | null = null
+
+function updateGlass() {
+	const tint = themeState.isDark ? 'rgba(23, 26, 35, 0.66)' : 'rgba(250, 251, 255, 0.54)'
+	glass?.updateConfig({
+		cornerRadius: 32,
+		blurRadius: 12,
+		dispersion: 0.26,
+		tintColor: tint,
+		overlayColor: tint
+	} as FcGlassConfig)
+}
+
+function initGlass(event: UniNativeViewInitEvent) {
+	const backdrop = uni.getElementById(props.backdropId)?.getAndroidView<ViewGroup>()
+	if (backdrop == null) return
+	glass?.destroy()
+	const layer = new FcGlass(event.detail.element, backdrop)
+	glass = layer
+	glassAvailable.value = layer.isAvailable()
+	updateGlass()
+}
+
+watch((): boolean => themeState.isDark, () => updateGlass())
+watch(reduceTransparency, (solid: boolean) => {
+	if (!solid) return
+	glass?.destroy()
+	glass = null
+	glassAvailable.value = false
+})
+// #endif
 
 // Android 页面未开启底部穿透，系统导航区域已在页面之外。
 const navigationStyle = computed((): string => {
@@ -113,6 +163,7 @@ const navigationStyle = computed((): string => {
 const navigationClass = computed((): string => {
 	let value = 'bottom-navigation'
 	if (reduceTransparency.value) value += ' bottom-navigation-solid'
+	else if (glassAvailable.value) value += ' bottom-navigation-glass'
 	if (highContrast.value) value += ' bottom-navigation-contrast'
 	return value
 })
@@ -120,12 +171,11 @@ const selectionWidth = computed((): number => (navigationWidth.value - 12) / ite
 const selectionClass = computed((): string => {
 	let value = 'nav-selection'
 	if (highContrast.value) value += ' nav-selection-contrast'
-	if (dragging.value || reduceMotion.value) value += ' nav-selection-instant'
 	return value
 })
 const selectionStyle = computed((): string => {
-	let scaleX = 1
-	let scaleY = 1
+	let scaleX = 1 + releaseScale.value * 0.075
+	let scaleY = 1 - releaseScale.value * 0.04
 	if (!reduceMotion.value && pressed.value) {
 		scaleX = dragging.value ? 1.075 : 1.035
 		scaleY = dragging.value ? 0.96 : 1.06
@@ -166,12 +216,17 @@ function labelClass(index: number): string {
 		: 'nav-label nav-label-active'
 }
 
+function stopSettling() {
+	clearInterval(settleTimer)
+	settleTarget = -1
+	releaseScale.value = 0
+}
+
 function restore() {
-	clearTimeout(settleTimer)
+	stopSettling()
 	tracking = false
 	dragging.value = false
 	pressed.value = false
-	locked = false
 	selectedIndex.value = activeIndex()
 	selectionX.value = selectedIndex.value * selectionWidth.value
 }
@@ -181,18 +236,38 @@ function updateLayout() {
 	restore()
 }
 
-function settle(index: number) {
+function animateSelection(index: number, deform: boolean) {
+	stopSettling()
 	selectedIndex.value = index
-	selectionX.value = index * selectionWidth.value
+	const targetX = index * selectionWidth.value
+	if (reduceMotion.value) {
+		selectionX.value = targetX
+		return
+	}
+	const fromX = selectionX.value
+	const startedAt = Date.now()
+	settleTarget = index
+	releaseScale.value = deform ? 1 : 0
+	settleTimer = setInterval(() => {
+		const seconds = (Date.now() - startedAt) / 1000
+		if (seconds >= 0.42) {
+			selectionX.value = targetX
+			stopSettling()
+			return
+		}
+		const spring = Math.exp(-14 * seconds) *
+			(Math.cos(20 * seconds) + 0.7 * Math.sin(20 * seconds))
+		const maxX = (items.value.length - 1) * selectionWidth.value
+		selectionX.value = Math.max(-3, Math.min(maxX + 3, targetX + (fromX - targetX) * spring))
+		releaseScale.value = deform ? spring : 0
+	}, 16)
+}
+
+function settle(index: number) {
+	const wasDragging = dragging.value
 	dragging.value = false
 	pressed.value = false
-	locked = true
-	settleTimer = setTimeout(
-		() => {
-			locked = false
-		},
-		reduceMotion.value ? 0 : 320
-	)
+	animateSelection(index, wasDragging)
 	if (index != activeIndex()) {
 		// 常驻主页面立即确认切换，胶囊在同一视图中继续完成回弹。
 		emit('navigate', items.value[index].url)
@@ -200,7 +275,7 @@ function settle(index: number) {
 }
 
 function selectTab(index: number) {
-	if (locked || tracking || Date.now() < suppressClickUntil) return
+	if (tracking || Date.now() < suppressClickUntil) return
 	if (index == activeIndex()) return
 	settle(index)
 }
@@ -224,19 +299,22 @@ function refreshPreferences() {
 }
 
 function handleTouchCancel() {
-	if (locked) return
 	gestureCancelled = true
 	suppressClickUntil = Date.now() + 350
-	restore()
+	tracking = false
+	dragging.value = false
+	pressed.value = false
+	animateSelection(activeIndex(), false)
 }
 
 function handleTouchStart(event: UniTouchEvent) {
-	if (locked) return
 	if (event.touches.length != 1) {
 		handleTouchCancel()
 		return
 	}
 	const touch = event.touches[0]
+	stopSettling()
+	suppressClickUntil = 0
 	gestureCancelled = false
 	tracking = true
 	moved = false
@@ -247,7 +325,7 @@ function handleTouchStart(event: UniTouchEvent) {
 }
 
 function handleTouchMove(event: UniTouchEvent) {
-	if (locked || !tracking) return
+	if (!tracking) return
 	if (event.touches.length != 1) {
 		handleTouchCancel()
 		return
@@ -273,14 +351,17 @@ function handleTouchEnd(event: UniTouchEvent) {
 		if (event.touches.length == 0) gestureCancelled = false
 		return
 	}
-	if (locked || !tracking) return
+	if (!tracking) return
 	if (event.touches.length > 0) {
 		handleTouchCancel()
 		return
 	}
 	tracking = false
 	pressed.value = false
-	if (!moved) return
+	if (!moved) {
+		animateSelection(activeIndex(), false)
+		return
+	}
 	suppressClickUntil = Date.now() + 350
 	settle(Math.round(selectionX.value / selectionWidth.value))
 }
@@ -289,8 +370,8 @@ refreshPreferences()
 watch(
 	(): string => props.active,
 	(active: string, previous: string) => {
-		selectedIndex.value = activeIndex()
-		selectionX.value = selectedIndex.value * selectionWidth.value
+		const index = activeIndex()
+		if (!tracking && settleTarget != index) animateSelection(index, false)
 		nextTick(() => {
 			updateAccessibility()
 			if (active != previous && haptics.value) {
@@ -309,7 +390,13 @@ onPageHide(() => {
 	gestureCancelled = true
 	restore()
 })
-onUnmounted(() => clearTimeout(settleTimer))
+onUnmounted(() => {
+	stopSettling()
+	// #ifdef APP-ANDROID
+	glass?.destroy()
+	glass = null
+	// #endif
+})
 defineExpose({ restore, updateLayout })
 
 // 原生模板通过本地方法调用主题函数，避免导入函数被编译为 unref 后调用。
@@ -355,7 +442,10 @@ function themeImage(source: string): string {
 	border-radius: 32px;
 	background-color: rgba(250, 251, 253, 0.83);
 	border: 1px solid rgba(255, 255, 255, 0.65);
+	/* Android 会在底栏容器边界裁切外阴影。 */
+	/* #ifndef APP-ANDROID */
 	box-shadow: 0 8px 24px rgba(20, 25, 36, 0.13);
+	/* #endif */
 }
 .bottom-navigation-solid {
 	background-color: #f7f8fa;
@@ -364,6 +454,17 @@ function themeImage(source: string): string {
 	box-sizing: border-box;
 	background-color: #ffffff;
 	border-color: #727780;
+}
+.bottom-navigation-glass {
+	background-color: transparent;
+}
+.nav-glass-backdrop {
+	position: absolute;
+	top: 0;
+	right: 0;
+	bottom: 0;
+	left: 0;
+	pointer-events: none;
 }
 .nav-glass-sheen {
 	box-sizing: border-box;
@@ -387,17 +488,11 @@ function themeImage(source: string): string {
 	background-color: rgba(218, 225, 234, 0.56);
 	border: 0.5px solid rgba(255, 255, 255, 0.68);
 	box-shadow: 0 2px 5px rgba(37, 44, 59, 0.06);
-	transition-property: transform;
-	transition-duration: 320ms;
-	transition-timing-function: cubic-bezier(0.2, 1.35, 0.35, 1);
 }
 .nav-selection-contrast {
 	box-sizing: border-box;
 	background-color: #e1ebf9;
 	border-color: #0055b3;
-}
-.nav-selection-instant {
-	transition-duration: 0ms;
 }
 .nav-items {
 	position: absolute;
@@ -455,7 +550,12 @@ function themeImage(source: string): string {
 .dark-bottom-navigation {
 	background-color: rgba(28, 29, 35, 0.94);
 	border-color: $ios-dark-separator;
+	/* #ifndef APP-ANDROID */
 	box-shadow: 0 2px 6px rgba(0, 0, 0, 0.18);
+	/* #endif */
+}
+.dark-bottom-navigation-glass {
+	background-color: transparent;
 }
 .dark-bottom-navigation-solid {
 	background-color: $ios-dark-panel;
