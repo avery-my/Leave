@@ -8,9 +8,8 @@ app:
   android:
     apk_directory: deploy/releases
     release_notes:
-      features:
-        - 假条详情新增个人照片展示。暂时没有照片或照片加载失败时，仍显示卡通头像
+      features: []
       improvements:
-        - 优化假条详情的查看体验
+        - 优化学生端和管理员端的底部导航栏，加入液态玻璃效果
       bug_fixes: []
       notices: []

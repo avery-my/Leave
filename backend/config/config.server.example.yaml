@@ -16,7 +16,7 @@ app:
 
 storage:
   root_dir: /www/wwwroot/Leave/uploads
-  base_url: http://leave.mhspace.dpdns.org/api/v1/uploads
+  base_url: https://example.com/api/v1/uploads
 
 redis:
   host: 127.0.0.1

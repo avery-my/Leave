@@ -13,7 +13,7 @@ Android 真机通过 USB 调试时，运行 `make phone` 将设备上的 8080 �
 学生自己的假条详情接口 `GET /api/v1/record/:id` 在有学校照片时返回 `applicant_info.photo_url`。App 直接向 Nginx 请求图片，缺少地址或加载失败时显示页面内置的卡通头像。
 
 - 本地使用 [nginx.local.conf](nginx.local.conf) 和端口 8081。将后端 `storage.root_dir` 挂载到容器的 `/www/wwwroot/Leave/uploads`，并将后端 `storage.base_url` 配置为手机可访问的地址，例如 USB 转发时的 `http://127.0.0.1:8081/api/v1/uploads`。
-- 生产环境将 [nginx.app.photo.conf](nginx.app.photo.conf) 合入 `storage.base_url` 对应的 App 域名的 `server` 块，默认是 `leave.mhspace.dpdns.org`。若更改了 URL 前缀或上传目录，同步调整该配置中的路径及 `alias`。确保 Nginx 能读取 `storage.root_dir/photo`，检查 `nginx -t` 后重载并用 App 核验。
+- 生产环境的 `storage.base_url` 为 `https://leave.averyhome.me/api/v1/uploads`。将 [nginx.app.photo.conf](nginx.app.photo.conf) 合入 `leave.averyhome.me` 对应的 Nginx `server` 块。若更改了 URL 前缀或上传目录，同步调整该配置中的路径及 `alias`。确保 Nginx 能读取 `storage.root_dir/photo`，检查 `nginx -t` 后重载并用 App 核验。
 
 照片 URL 使用随机文件名，持有链接即可直接读取。Nginx 禁止目录访问，关闭该路径的访问日志并返回 `Cache-Control: private, no-store`。
 
@@ -51,6 +51,8 @@ Android 真机通过 USB 调试时，运行 `make phone` 将设备上的 8080 �
 版本校验读取标签指向的提交，各标签只比较自身模块的版本。不一致时在 metadata 阶段中止，列出标签、字段和配置版本。修改配置后需提交并为正确提交创建符合版本的标签；不能只修改工作区后重跑旧标签，也不要覆盖已发布的远端标签。
 
 `deploy/release.yaml` 只维护版本、APK 目录和发布说明，不重复维护固定构建参数或 App 版本。App APK 目录直接包含的 `.apk` 文件必须恰好一个，允许任意输入文件名，不按修改时间挑选。CI 用 Android SDK `apkanalyzer` 核对真实版本，发布名为 `leave-android-<versionCode>-<versionName>.apk`。重命名不能改变安装包版本；脚本不修改 manifest、不自动打包 App。
+
+Android APK 在打包时写入生产 API 地址 `https://leave.averyhome.me/api/v1`。切换域名后需从更新后的源码重新打包。
 
 ## 服务器环境与目录
 
@@ -110,7 +112,7 @@ backups/deploy/                     # 历史备份及运行记录目录
 
 环境、根目录、数据库、宝塔项目及构建目录在 `deploy/release.rb` 中固定映射，不使用任意 `SERVER_APP_ROOT`。服务端再次检查发布包环境与目标环境一致。YAML 的 MySQL 必须是对应数据库和 loopback 地址，package_dir 必须为该环境根目录下的 `packages/android`，storage.root_dir 必须为该环境根目录下的 `uploads`。
 
-参考生产模板 [`config.server.yaml.example`](../backend/config/config.server.yaml.example)，首次启用时将现有生产 YAML 的 app.port 从 8080 改为 8000，并将 API 站点的上游改为 127.0.0.1:8000；保留其余配置和凭据。生产根目录不得混放 config.local.yaml 或 config.test.yaml，测试根目录也不得混放生产 YAML，以保证服务自动搜索与迁移工具选择相同配置；旧 config.yaml 不参与当前搜索。配置及 .env 需让对应运行用户可读，例如测试使用 root:www 0640，真实凭据不提交 Git。
+参考生产模板 [`config.server.example.yaml`](../backend/config/config.server.example.yaml)，首次启用时将现有生产 YAML 的 app.port 从 8080 改为 8000，并将 API 站点的上游改为 127.0.0.1:8000；保留其余配置和凭据。生产根目录不得混放 config.local.yaml 或 config.test.yaml，测试根目录也不得混放生产 YAML，以保证服务自动搜索与迁移工具选择相同配置；旧 config.yaml 不参与当前搜索。配置及 .env 需让对应运行用户可读，例如测试使用 root:www 0640，真实凭据不提交 Git。
 
 宝塔 PID 文件为 `/var/tmp/gopids/<项目名>.pid`，启动脚本为 `/www/server/go_project/vhost/scripts/<项目名>.sh`。发布不改写面板脚本，不另建启动流程；按 PID 核验程序路径及用户后停止，再调用既有脚本重启。PID 不符、停止超时或端口仍被占用均中止，不按端口批量杀进程。
 
@@ -206,6 +208,8 @@ admin 入口先检查同域健康接口，再发布 admin；或发布 APK / 结�
 ## Secrets 与生产发布操作
 
 部署 job 按标签引用 GitHub Environment test 或 prod。沿用四项 Secrets：SERVER_HOST、SERVER_PORT、SERVER_USERNAME、SERVER_SSH_KEY。可以继续使用仓库级 Secrets，也可在各环境配置同名 Secrets（不同服务器使用各自环境配置）。Actions 仍使用密钥，不将服务器密码写入工作流。环境限制在 GitHub 设置中维护，参见 [GitHub 部署环境](https://docs.github.com/en/actions/concepts/workflows-and-actions/deployment-environments)。
+
+生产服务器公网 IP 为 `43.133.91.165`。首次向新服务器发布前，在 GitHub 的 `prod` 环境将 `SERVER_HOST` 设为该 IP，并核对同一环境的 SSH 端口、用户名和密钥。
 
 1. 确认服务器 YAML、.env、宝塔项目及 SSH Secrets；admin 入口先完成站点与 DNS 准备。
 2. 将代码、release.yaml、模板提交到待发布版本。App 还需在同一版本提交真实 APK、manifest 和发布说明。
